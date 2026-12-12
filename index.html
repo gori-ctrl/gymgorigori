@@ -7,6 +7,19 @@
 
 <link rel="manifest" href="./manifest.json" />
 <meta name="theme-color" content="#0A0A0A" />
+<script>
+(function () {
+  try {
+    var t = localStorage.getItem("workout-theme") || "dark";
+    var light = t === "light" || (t === "auto" && window.matchMedia && window.matchMedia("(prefers-color-scheme: light)").matches);
+    if (light) document.documentElement.classList.add("theme-light");
+    var P = { red: ["#E8352B", "232,53,43"], blue: ["#2F8CFF", "47,140,255"], green: ["#2FBF71", "47,191,113"], orange: ["#F28C28", "242,140,40"], purple: ["#8B6CF0", "139,108,240"] };
+    var a = P[localStorage.getItem("workout-accent")] || P.red;
+    document.documentElement.style.setProperty("--accent", a[0]);
+    document.documentElement.style.setProperty("--accent-rgb", a[1]);
+  } catch (e) {}
+})();
+</script>
 
 <meta name="apple-mobile-web-app-capable" content="yes" />
 <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent" />
@@ -26,10 +39,14 @@
   input[type="date"]::-webkit-date-and-time-value { text-align: left; }
   @supports (-webkit-touch-callout: none) { input, select, textarea { font-size: 16px !important; } }
   input::placeholder, textarea::placeholder { color: #7A7A7A; opacity: 1; }
-  input:focus, textarea:focus { outline: 2px solid #E8352B; outline-offset: 1px; }
-  ::selection { background: #E8352B; color: #fff; }
+  input:focus, textarea:focus { outline: 2px solid var(--accent, #E8352B); outline-offset: 1px; }
+  ::selection { background: var(--accent, #E8352B); color: #fff; }
+  /* Light theme: the dark palette is inverted as a whole (images are flipped back). */
+  html.theme-light { filter: invert(1) hue-rotate(180deg) saturate(1.6); }
+  html.theme-light img, html.theme-light video { filter: saturate(0.625) invert(1) hue-rotate(180deg); }
+  html.theme-light body::before { content: ""; position: fixed; top: 0; left: 0; right: 0; height: env(safe-area-inset-top); background: #F5F5F5; z-index: 9999; pointer-events: none; }
   @keyframes timerPulse { 0%, 100% { opacity: 1; } 50% { opacity: 0.35; } }
-  @keyframes timerFlash { 0%, 100% { background-color: #0A0A0A; } 50% { background-color: rgba(232,53,43,0.28); } }
+  @keyframes timerFlash { 0%, 100% { background-color: #0A0A0A; } 50% { background-color: rgba(var(--accent-rgb, 232,53,43),0.28); } }
   .timer-alert-text { animation: timerPulse 0.7s ease-in-out infinite; }
   .timer-alert-box { animation: timerFlash 0.7s ease-in-out infinite; }
 </style>
@@ -37,17 +54,36 @@
 <body>
 <div id="root"></div>
 
-<script crossorigin src="https://unpkg.com/react@18/umd/react.production.min.js"></script>
-<script crossorigin src="https://unpkg.com/react-dom@18/umd/react-dom.production.min.js"></script>
-<script src="https://unpkg.com/@babel/standalone/babel.min.js"></script>
+<script crossorigin src="https://unpkg.com/react@18.3.1/umd/react.production.min.js"></script>
+<script crossorigin src="https://unpkg.com/react-dom@18.3.1/umd/react-dom.production.min.js"></script>
+<script src="https://unpkg.com/@babel/standalone@8.1.4/babel.min.js"></script>
 
 <script type="text/babel" data-type="module">
 const { useState, useEffect, useCallback, useMemo, useRef } = React;
 const ENTRIES_KEY = "workout-entries";
+// Drop malformed records (e.g. from a hand-edited / broken backup) so one bad row can't blank the whole app.
+function cleanEntries(raw) {
+  if (!Array.isArray(raw)) return [];
+  return raw
+    .filter((e) => e && typeof e === "object" && typeof e.exerciseName === "string" && /^\d{4}-\d{2}-\d{2}$/.test(String(e.date)) && Array.isArray(e.sets))
+    .map((e) => ({ ...e, sets: e.sets.filter((x) => x && typeof x === "object") }));
+}
 const CUSTOM_EX_KEY = "workout-custom-exercises";
 const CUSTOM_BW_KEY = "workout-custom-bodyweight-exercises";
 const FAVORITES_KEY = "workout-favorite-exercises";
-const ACCENT = "#E8352B";
+const ACCENT_PALETTES = {
+  red:    { label: "レッド",     accent: "#E8352B", light: "#FF5A50", dim: "#6B332F", deep1: "#2A1214", deep2: "#1A0E0F", run: "#4DA3FF" },
+  blue:   { label: "ブルー",     accent: "#2F8CFF", light: "#6AB0FF", dim: "#1E3F6B", deep1: "#0F1C2E", deep2: "#0A121D", run: "#E8A33B" },
+  green:  { label: "グリーン",   accent: "#2FBF71", light: "#5DDB96", dim: "#1F5A3A", deep1: "#0F2A1C", deep2: "#0A1A12", run: "#4DA3FF" },
+  orange: { label: "オレンジ",   accent: "#F28C28", light: "#FFAB5C", dim: "#6B4318", deep1: "#2A1A0C", deep2: "#1A1007", run: "#4DA3FF" },
+  purple: { label: "パープル",   accent: "#8B6CF0", light: "#AE96FF", dim: "#3E3470", deep1: "#1A1530", deep2: "#110E20", run: "#E8A33B" },
+};
+const ACCENT_KEY = "workout-accent";
+const ACCENT_NAME = (() => { try { const k = localStorage.getItem(ACCENT_KEY); return ACCENT_PALETTES[k] ? k : "red"; } catch (e) { return "red"; } })();
+const PAL = ACCENT_PALETTES[ACCENT_NAME];
+const ACCENT = PAL.accent;
+const ACCENT_LIGHT = PAL.light;
+const ACCENT_DIM = PAL.dim;
 
 const CATEGORIES = [
   {
@@ -101,7 +137,7 @@ const CATEGORIES = [
     exercises: [
       "バーベルスクワット", "レッグプレス", "ランジ", "レッグカール", "レッグエクステンション",
       "ルーマニアンデッドリフト", "ゴブレットスクワット", "カーフレイズ",
-      "ブルガリアンスプリットスクワット", "ハックスクワット", "スティッフレッグドデッドリフト",
+      "ブルガリアンスプリットスクワット", "ハックスクワット", "スティッフレッグドデッドリフト", "ナローデッドリフト",
       "ステップアップ",
       "ケーブルスクワット", "ケーブルフロントランジ", "ケーブルリバースランジ", "ケーブルシングルレッグカール",
       "ケーブルプルスルー", "ケーブルレッグエクステンション", "ケーブルヒップフレクション", "ケーブルカーフレイズ", "ケーブルサイドランジ", "ケーブルゴブレットスクワット", "ケーブルスプリットスクワット", "ダンベルスクワット", "ダンベルランジ(ウォーキング)", "ダンベルリバースランジ", "ダンベルサイドランジ", "ダンベルスティッフレッグドデッドリフト", "ダンベルルーマニアンデッドリフト", "ダンベルカーフレイズ", "ダンベルスプリットスクワット", "ダンベルスモウスクワット", "ダンベルステップアップ(サイド)",
@@ -436,7 +472,7 @@ function RestTimer({ kick = 0, onState }) {
             style={{
               flexShrink: 0, fontSize: 11, padding: "5px 11px", borderRadius: 999,
               border: duration === sec ? `1px solid ${ACCENT}` : "1px solid #363636",
-              background: duration === sec ? "rgba(232,53,43,0.14)" : "transparent",
+              background: duration === sec ? "rgba(var(--accent-rgb),0.14)" : "transparent",
               color: duration === sec ? ACCENT : "#A8A8A8", fontWeight: 600, cursor: "pointer",
             }}
           >
@@ -525,10 +561,42 @@ const EQUIPMENTS = [
 ];
 const EQUIP_BY_NAME = {
   dumbbell: ["サイドレイズ","フロントレイズ","リアレイズ","アーノルドプレス","ハンマーカール","インクラインカール","コンセントレーションカール","ゴブレットスクワット","ベントオーバーダンベルリアレイズ","インクラインダンベルリアレイズ","ダンベルラテラルレイズ(片手サポート)","チェストサポートダンベルロウ","ダンベルローイング(片腕)","ベントオーバーダンベルリアレイズ"],
-  barbell: ["ベンチプレス","インクラインベンチプレス","デクラインベンチプレス","デッドリフト","ベントオーバーロウ","Tバーロウ","シュラッグ","アップライトロウ","ルーマニアンデッドリフト","スティッフレッグドデッドリフト","スモウデッドリフト","ライイングトライセプスエクステンション","オーバーヘッドトライセプスエクステンション","ヒップスラスト","プルオーバー","リストカール","リバースリストカール","インクラインカール_","ナローグリップベンチプレス","ワイドグリップベンチプレス","リバースグリップベンチプレス","ミリタリープレス","ビハインドネックプレス","ペンドレイロウ","ヤーツロウ","EZバーカール","EZバーライイングトライセプスエクステンション","ドラッグカール","リバースカール(EZバー)","フロントスクワット","ボックススクワット","ゼルチャースクワット","ラックプル","グッドモーニング","クローズグリップベンチプレス","チェストサポートTバーロウ"],
+  barbell: ["ベンチプレス","インクラインベンチプレス","デクラインベンチプレス","デッドリフト","ベントオーバーロウ","Tバーロウ","シュラッグ","アップライトロウ","ルーマニアンデッドリフト","スティッフレッグドデッドリフト","スモウデッドリフト","ナローデッドリフト","ライイングトライセプスエクステンション","オーバーヘッドトライセプスエクステンション","ヒップスラスト","プルオーバー","リストカール","リバースリストカール","インクラインカール_","ナローグリップベンチプレス","ワイドグリップベンチプレス","リバースグリップベンチプレス","ミリタリープレス","ビハインドネックプレス","ペンドレイロウ","ヤーツロウ","EZバーカール","EZバーライイングトライセプスエクステンション","ドラッグカール","リバースカール(EZバー)","フロントスクワット","ボックススクワット","ゼルチャースクワット","ラックプル","グッドモーニング","クローズグリップベンチプレス","チェストサポートTバーロウ"],
   machine: ["ラットプルダウン","ワンハンドラットプルダウン","リバースグリップラットプルダウン","シーテッドローイング","レッグプレス","レッグカール","レッグエクステンション","ハックスクワット","カーフレイズ_","チェストプレスマシン","ペックフライマシン","マシンショルダープレス","ヒップアブダクション(マシン)","グルートキックバック(マシン)","ハイロウマシン","ローイングマシン","ワンハンドローイングマシン","リバースハイパーエクステンションマシン","ペンデュラムスクワットマシン","ワイドスタンスレッグプレス","レッグプレスカーフレイズ","アダクションマシン(内転筋)"],
   cable: ["フェイスプル","プレスダウン","ストレートアームプルダウン"],
 };
+// Exercise search: hiragana/katakana-insensitive, spelling variants, English & abbreviations, multi-word AND.
+const SEARCH_ALIASES = {
+  bp: "ベンチプレス", dl: "デッドリフト", sq: "スクワット", ohp: "ショルダープレス", rdl: "ルーマニアンデッドリフト",
+  bench: "ベンチ", squat: "スクワット", deadlift: "デッドリフト", press: "プレス", curl: "カール", row: "ロー", fly: "フライ",
+  pulldown: "プルダウン", latpulldown: "ラットプルダウン", lat: "ラット", lunge: "ランジ", shrug: "シュラッグ", plank: "プランク",
+  dip: "ディップ", dips: "ディップ", pullup: "懸垂", chinning: "懸垂", chinup: "チンニング", pushup: "プッシュアップ", crunch: "クランチ",
+  cable: "ケーブル", dumbbell: "ダンベル", db: "ダンベル", barbell: "バーベル", bb: "バーベル", machine: "マシン", smith: "スミス",
+  thrust: "スラスト", cross: "クロス", over: "オーバー", step: "ステップ", calf: "カーフ", leg: "レッグ", hip: "ヒップ", shoulder: "ショルダー", arm: "アーム", ab: "アブ", abs: "アブ", raise: "レイズ", extension: "エクステンション", kickback: "キックバック", twist: "ツイスト",
+};
+function normalizeSearch(str) {
+  return String(str || "")
+    .normalize("NFKC")
+    .toLowerCase()
+    .replace(/[\u3041-\u3096]/g, (c) => String.fromCharCode(c.charCodeAt(0) + 0x60))
+    .replace(/[\s・･_\-]/g, "")
+    .replace(/ロウ/g, "ロー")
+    .replace(/デット/g, "デッド")
+    .replace(/ヴ/g, "ブ");
+}
+function matchesExercise(name, query) {
+  const n = normalizeSearch(name);
+  const tokens = String(query || "").normalize("NFKC").toLowerCase().split(/\s+/).filter(Boolean);
+  if (tokens.length === 0) return true;
+  return tokens.every((t) => {
+    const nt = normalizeSearch(t);
+    if (!nt) return true;
+    if (n.includes(nt)) return true;
+    const alias = SEARCH_ALIASES[t.replace(/[\s\-_]/g, "")];
+    return alias ? n.includes(normalizeSearch(alias)) : false;
+  });
+}
+
 function getEquipment(name) {
   for (const k of ["dumbbell", "barbell", "machine", "cable"]) if (EQUIP_BY_NAME[k].includes(name)) return k;
   if (name.includes("ケーブル")) return "cable";
@@ -683,10 +751,18 @@ function LastRecordPanel({ lastEntry, onApply, onApplySuggestion }) {
   const best1rm = weighted.length ? Math.max(...weighted.map((s) => estimated1RM(s.weight, s.reps))) : null;
   return (
     <div style={{ background: "#0A0A0A", border: "1px solid #363636", borderRadius: 10, padding: "10px 12px", marginBottom: 12 }}>
-      <p style={{ margin: "0 0 6px", fontSize: 11, color: "#A8A8A8" }}>
-        前回 ({formatDateLabel(lastEntry.date)})
-        {best1rm !== null && <span style={{ color: "#7A7A7A" }}> ・ 推定1RM {Math.round(best1rm * 10) / 10}kg</span>}
-      </p>
+      <div style={{ display: "flex", alignItems: "center", justifyContent: "space-between", gap: 8, margin: "0 0 8px" }}>
+        <p style={{ margin: 0, fontSize: 11, color: "#A8A8A8", minWidth: 0 }}>
+          前回 ({formatDateLabel(lastEntry.date)})
+          {best1rm !== null && <span style={{ color: "#7A7A7A" }}> ・ 推定1RM {Math.round(best1rm * 10) / 10}kg</span>}
+        </p>
+        <button
+          onClick={onApply}
+          style={{ flexShrink: 0, display: "inline-flex", alignItems: "center", gap: 5, padding: "6px 11px", borderRadius: 999, border: "1px solid #363636", background: "#161616", color: "#F5F5F5", fontSize: 11, fontWeight: 700, cursor: "pointer", whiteSpace: "nowrap" }}
+        >
+          <span style={{ color: ACCENT }}>↻</span> 同じ値を入力
+        </button>
+      </div>
       <div style={{ display: "flex", flexWrap: "wrap", gap: 6, marginBottom: 8 }}>
         {lastEntry.sets.map((s, i) => (
           <span key={i} style={{ fontSize: 12, background: "#161616", border: "1px solid #363636", borderRadius: 8, padding: "3px 8px", color: "#D6D6D6" }}>
@@ -698,13 +774,55 @@ function LastRecordPanel({ lastEntry, onApply, onApplySuggestion }) {
         <button
           onClick={() => onApplySuggestion(suggestion)}
           style={{
-            width: "100%", padding: "9px 10px", borderRadius: 8, border: `1px solid ${ACCENT}`, background: "rgba(232,53,43,0.12)",
+            width: "100%", padding: "9px 10px", borderRadius: 8, border: `1px solid ${ACCENT}`, background: "rgba(var(--accent-rgb),0.12)",
             color: ACCENT, fontSize: 12, fontWeight: 700, cursor: "pointer", textAlign: "left",
           }}
         >
           💡 今日の目安: {suggestion.label} <span style={{ float: "right" }}>入力 →</span>
         </button>
       )}
+    </div>
+  );
+}
+
+// Swipe a row to the left to delete it (the × button still works).
+function SwipeDelete({ enabled, onDelete, children }) {
+  const [dx, setDx] = useState(0);
+  const [anim, setAnim] = useState(false);
+  const st = useRef(null);
+  if (!enabled) return <div style={{ marginBottom: 8 }}>{children}</div>;
+  function onStart(e) {
+    const t = e.touches[0];
+    st.current = { x: t.clientX, y: t.clientY, lock: null };
+    setAnim(false);
+  }
+  function onMove(e) {
+    if (!st.current) return;
+    const t = e.touches[0];
+    const mx = t.clientX - st.current.x, my = t.clientY - st.current.y;
+    if (st.current.lock === null && (Math.abs(mx) > 8 || Math.abs(my) > 8)) st.current.lock = Math.abs(mx) > Math.abs(my) * 1.5 ? "h" : "v";
+    if (st.current.lock === "h") setDx(Math.max(-160, Math.min(0, mx)));
+  }
+  function onEnd() {
+    const lock = st.current && st.current.lock;
+    st.current = null;
+    setAnim(true);
+    if (lock === "h" && dx < -90) {
+      setDx(-420);
+      setTimeout(() => { onDelete(); setDx(0); }, 160);
+    } else {
+      setDx(0);
+    }
+  }
+  return (
+    <div style={{ position: "relative", marginBottom: 8, borderRadius: 10, overflow: "hidden" }}>
+      <div style={{ position: "absolute", inset: 0, background: ACCENT, display: "flex", alignItems: "center", justifyContent: "flex-end", paddingRight: 18, color: "#fff", fontSize: 12, fontWeight: 700, opacity: dx < -4 ? 1 : 0 }}>削除</div>
+      <div
+        onTouchStart={onStart} onTouchMove={onMove} onTouchEnd={onEnd} onTouchCancel={onEnd}
+        style={{ position: "relative", transform: `translateX(${dx}px)`, transition: anim ? "transform 0.16s ease" : "none", background: "#161616" }}
+      >
+        {children}
+      </div>
     </div>
   );
 }
@@ -764,7 +882,7 @@ function SetRowInputs({ s, idx, supportsBodyweight, supportsAssist, updateSet, s
   );
 }
 
-function SetPicker({ exerciseName, entries, routineInfo, note, onSaveNote, suppressTimer, onCancel, onSkip, onSave, customBodyweightNames, machineDefault }) {
+function SetPicker({ exerciseName, entries, routineInfo, note, onSaveNote, suppressTimer, onCancel, onSkip, onSave, customBodyweightNames, machineDefault, trackRest = true }) {
   const hasPast = entries.some((e) => e.exerciseName === exerciseName);
   const defWeight = machineDefault && machineDefault.weight !== "" && machineDefault.weight !== undefined ? String(machineDefault.weight) : "";
   const [sets, setSets] = useState([{ weight: !hasPast ? defWeight : "", reps: "", bodyweight: false }]);
@@ -826,7 +944,7 @@ function SetPicker({ exerciseName, entries, routineInfo, note, onSaveNote, suppr
     const last = sets[sets.length - 1];
     setSets([...sets, { weight: last ? last.weight : "", reps: last ? last.reps : "", bodyweight: last?.bodyweight || false, ...(last && last.assist !== undefined ? { assist: last.assist } : {}) }]);
     setTimerKick((k) => k + 1);
-    logSetCompleted();
+    if (trackRest) logSetCompleted();
   }
 
   function removeSetRow(idx) {
@@ -865,7 +983,7 @@ function SetPicker({ exerciseName, entries, routineInfo, note, onSaveNote, suppr
       )}
       {routineInfo && (
         <div style={{ display: "flex", alignItems: "center", justifyContent: "space-between", marginBottom: 10 }}>
-          <span style={{ fontSize: 11, color: ACCENT, fontWeight: 700, background: "rgba(232,53,43,0.12)", border: `1px solid ${ACCENT}`, borderRadius: 999, padding: "3px 10px" }}>
+          <span style={{ fontSize: 11, color: ACCENT, fontWeight: 700, background: "rgba(var(--accent-rgb),0.12)", border: `1px solid ${ACCENT}`, borderRadius: 999, padding: "3px 10px" }}>
             {routineInfo.name} {routineInfo.index + 1}/{routineInfo.total}
           </span>
           {onSkip && (
@@ -942,24 +1060,10 @@ function SetPicker({ exerciseName, entries, routineInfo, note, onSaveNote, suppr
         </div>
       )}
       {lastEntry && <LastRecordPanel lastEntry={lastEntry} onApply={applyLastEntry} onApplySuggestion={applySuggestion} />}
-      {lastEntry && (
-        <button
-          onClick={applyLastEntry}
-          style={{
-            width: "100%", display: "flex", alignItems: "center", justifyContent: "center", gap: 6,
-            padding: "9px 0", borderRadius: 10, border: "1px solid #363636", background: "#0A0A0A",
-            color: "#D6D6D6", fontSize: 12, fontWeight: 600, cursor: "pointer", marginBottom: 12,
-          }}
-        >
-          <span style={{ color: ACCENT }}>↻</span> 前回と同じ内容を入力
-          <span style={{ color: "#7A7A7A" }}>
-            ({lastEntry.sets.map((s) => setLabel(s)).join(" / ")})
-          </span>
-        </button>
-      )}
       {!supportsBodyweight && <PlateCalculator initialWeight={(sets.find((x) => x.weight) || {}).weight} />}
       {sets.map((s, idx) => (
-        <div key={idx} style={{ background: "#0A0A0A", border: "1px solid #363636", borderRadius: 10, padding: "10px 10px 10px 12px", marginBottom: 8 }}>
+        <SwipeDelete key={idx} enabled={sets.length > 1} onDelete={() => removeSetRow(idx)}>
+        <div style={{ background: "#0A0A0A", border: "1px solid #363636", borderRadius: 10, padding: "10px 10px 10px 12px" }}>
           <div style={{ display: "flex", alignItems: "center", justifyContent: "space-between", marginBottom: 8 }}>
             <span style={{ fontSize: 11, color: "#A8A8A8", fontWeight: 600 }}>{idx + 1}セット目</span>
             {sets.length > 1 && (
@@ -969,10 +1073,11 @@ function SetPicker({ exerciseName, entries, routineInfo, note, onSaveNote, suppr
 
           <SetRowInputs name={exerciseName} s={s} idx={idx} supportsBodyweight={supportsBodyweight} supportsAssist={supportsAssist} updateSet={updateSet} setMode={setMode} />
         </div>
+        </SwipeDelete>
       ))}
       <button
         onClick={addSetRow}
-        style={{ fontSize: 12, color: ACCENT, background: "transparent", border: "1px dashed #6B332F", borderRadius: 8, padding: "7px 0", width: "100%", cursor: "pointer", marginBottom: 12, fontWeight: 600 }}
+        style={{ fontSize: 12, color: ACCENT, background: "transparent", border: `1px dashed ${ACCENT_DIM}`, borderRadius: 8, padding: "7px 0", width: "100%", cursor: "pointer", marginBottom: 12, fontWeight: 600 }}
       >
         + セットを追加(前と同じ値)
       </button>
@@ -1066,7 +1171,8 @@ function EditSetsForm({ entry, onSave, onCancel, customBodyweightNames }) {
       </label>
 
       {sets.map((s, idx) => (
-        <div key={idx} style={{ background: "#0A0A0A", border: "1px solid #363636", borderRadius: 10, padding: "10px 10px 10px 12px", marginBottom: 8 }}>
+        <SwipeDelete key={idx} enabled={sets.length > 1} onDelete={() => removeSetRow(idx)}>
+        <div style={{ background: "#0A0A0A", border: "1px solid #363636", borderRadius: 10, padding: "10px 10px 10px 12px" }}>
           <div style={{ display: "flex", alignItems: "center", justifyContent: "space-between", marginBottom: 8 }}>
             <span style={{ fontSize: 11, color: "#A8A8A8", fontWeight: 600 }}>{idx + 1}セット目</span>
             {sets.length > 1 && (
@@ -1076,10 +1182,11 @@ function EditSetsForm({ entry, onSave, onCancel, customBodyweightNames }) {
 
           <SetRowInputs name={entry.exerciseName} s={s} idx={idx} supportsBodyweight={supportsBodyweight} supportsAssist={supportsAssist} updateSet={updateSet} setMode={setMode} />
         </div>
+        </SwipeDelete>
       ))}
       <button
         onClick={addSetRow}
-        style={{ fontSize: 12, color: ACCENT, background: "transparent", border: "1px dashed #6B332F", borderRadius: 8, padding: "7px 0", width: "100%", cursor: "pointer", marginBottom: 12, fontWeight: 600 }}
+        style={{ fontSize: 12, color: ACCENT, background: "transparent", border: `1px dashed ${ACCENT_DIM}`, borderRadius: 8, padding: "7px 0", width: "100%", cursor: "pointer", marginBottom: 12, fontWeight: 600 }}
       >
         + セットを追加(前と同じ値)
       </button>
@@ -1096,6 +1203,9 @@ function EditSetsForm({ entry, onSave, onCancel, customBodyweightNames }) {
   );
 }
 
+// Remembers the picker's category / filter / search so cancelling a log returns to the same list.
+let pickerMemory = { category: null, equip: "all", query: "" };
+
 function ExercisePicker({ onSelect, onClose, customExercises, onAddCustom, onDeleteCustom, favorites, onToggleFavorite, entries }) {
   // number of distinct days each exercise has been logged
   const usage = useMemo(() => {
@@ -1107,14 +1217,15 @@ function ExercisePicker({ onSelect, onClose, customExercises, onAddCustom, onDel
   }, [entries]);
   const FREQ_MIN = 3;
   const useCount = (n) => usage[n] || 0;
-  const [activeCategory, setActiveCategory] = useState(CATEGORIES[0].key);
+  const [activeCategory, setActiveCategory] = useState(pickerMemory.category || CATEGORIES[0].key);
   const [adding, setAdding] = useState(false);
   const [newName, setNewName] = useState("");
   const [newBodyweight, setNewBodyweight] = useState(false);
   const [formError, setFormError] = useState("");
-  const [query, setQuery] = useState("");
+  const [query, setQuery] = useState(pickerMemory.query || "");
   const pickerRef = useRef(null);
-  const [equip, setEquip] = useState("all");
+  const [equip, setEquip] = useState(pickerMemory.equip || "all");
+  useEffect(() => { pickerMemory = { category: activeCategory, equip, query }; }, [activeCategory, equip, query]);
   useEffect(() => {
     if (pickerRef.current) pickerRef.current.scrollIntoView({ behavior: "smooth", block: "start" });
   }, []);
@@ -1123,7 +1234,7 @@ function ExercisePicker({ onSelect, onClose, customExercises, onAddCustom, onDel
   const searchResults = q
     ? CATEGORIES.flatMap((c) =>
         getCategoryExercises(c, customExercises)
-          .filter((n) => n.toLowerCase().includes(q) && (equip === "all" || getEquipment(n) === equip))
+          .filter((n) => matchesExercise(n, q) && (equip === "all" || getEquipment(n) === equip))
           .map((n) => ({ name: n, cat: c, custom: ((customExercises && customExercises[c.key]) || []).includes(n) }))
       ).sort((a, b) => useCount(b.name) - useCount(a.name))
     : [];
@@ -1225,7 +1336,7 @@ function ExercisePicker({ onSelect, onClose, customExercises, onAddCustom, onDel
             style={{
               flexShrink: 0, fontSize: 12, padding: "6px 14px", borderRadius: 999,
               border: activeCategory === c.key ? `1px solid ${ACCENT}` : "1px solid #363636",
-              background: activeCategory === c.key ? "rgba(232,53,43,0.12)" : "transparent",
+              background: activeCategory === c.key ? "rgba(var(--accent-rgb),0.12)" : "transparent",
               color: activeCategory === c.key ? ACCENT : "#A8A8A8",
               fontWeight: 700, cursor: "pointer", fontFamily: "'Oswald', sans-serif", textTransform: "uppercase",
             }}
@@ -1237,7 +1348,7 @@ function ExercisePicker({ onSelect, onClose, customExercises, onAddCustom, onDel
       {equipChips}
       <div style={{ display: "flex", flexDirection: "column", gap: 6, marginBottom: 12 }}>
         {(() => {
-          const sortFav = (arr) => [...arr].sort((a, b) => (favorites.includes(b) ? 1 : 0) - (favorites.includes(a) ? 1 : 0));
+          const sortFav = (arr) => [...arr].sort((a, b) => ((favorites.includes(b) ? 1 : 0) - (favorites.includes(a) ? 1 : 0)) || (useCount(b) - useCount(a)));
           const equipOk = (n) => equip === "all" || getEquipment(n) === equip;
           const freq = category.exercises.filter((n) => useCount(n) >= FREQ_MIN && equipOk(n)).sort((a, b) => useCount(b) - useCount(a));
           const freqSet = new Set(freq);
@@ -1262,7 +1373,7 @@ function ExercisePicker({ onSelect, onClose, customExercises, onAddCustom, onDel
                       style={{
                         flex: 1, padding: "11px 12px", borderRadius: 10,
                         border: isFav ? `1px solid ${ACCENT}` : "1px solid #363636",
-                        background: isFav ? "rgba(232,53,43,0.06)" : "#0A0A0A",
+                        background: isFav ? "rgba(var(--accent-rgb),0.06)" : "#0A0A0A",
                         color: "#F5F5F5", fontSize: 13, fontWeight: 500, cursor: "pointer", textAlign: "left",
                       }}
                     >
@@ -1304,7 +1415,7 @@ function ExercisePicker({ onSelect, onClose, customExercises, onAddCustom, onDel
                 <button
                   onClick={() => onSelect(ex, category.key)}
                   style={{
-                    flex: 1, padding: "11px 12px", borderRadius: 10, border: `1px solid ${ACCENT}`, background: "rgba(232,53,43,0.08)",
+                    flex: 1, padding: "11px 12px", borderRadius: 10, border: `1px solid ${ACCENT}`, background: "rgba(var(--accent-rgb),0.08)",
                     color: "#F5F5F5", fontSize: 13, fontWeight: 500, cursor: "pointer", textAlign: "left",
                   }}
                 >
@@ -1342,7 +1453,7 @@ function ExercisePicker({ onSelect, onClose, customExercises, onAddCustom, onDel
               display: "flex", alignItems: "center", gap: 8, width: "100%", textAlign: "left",
               padding: "8px 10px", borderRadius: 8, marginBottom: 10, cursor: "pointer",
               border: newBodyweight ? `1px solid ${ACCENT}` : "1px solid #363636",
-              background: newBodyweight ? "rgba(232,53,43,0.1)" : "transparent",
+              background: newBodyweight ? "rgba(var(--accent-rgb),0.1)" : "transparent",
             }}
           >
             <span style={{
@@ -1375,7 +1486,7 @@ function ExercisePicker({ onSelect, onClose, customExercises, onAddCustom, onDel
         <button
           onClick={openAddForm}
           style={{
-            width: "100%", textAlign: "center", padding: "10px 12px", borderRadius: 10, border: "1px dashed #6B332F",
+            width: "100%", textAlign: "center", padding: "10px 12px", borderRadius: 10, border: `1px dashed ${ACCENT_DIM}`,
             background: "transparent", color: ACCENT, fontSize: 12, fontWeight: 700, cursor: "pointer",
             fontFamily: "'Oswald', sans-serif", textTransform: "uppercase",
           }}
@@ -1393,10 +1504,17 @@ function estimated1RM(weight, reps) {
 }
 
 function ProgressChart({ entries }) {
-  const exerciseNames = useMemo(() => {
-    const set = new Set(entries.map((e) => e.exerciseName));
-    return Array.from(set);
+  const exerciseInfo = useMemo(() => {
+    const m = {};
+    entries.forEach((e) => {
+      const o = m[e.exerciseName] || (m[e.exerciseName] = { name: e.exerciseName, last: "", count: 0 });
+      o.count += 1;
+      if (e.date > o.last) o.last = e.date;
+    });
+    return Object.values(m).sort((a, b) => (a.last < b.last ? 1 : a.last > b.last ? -1 : b.count - a.count));
   }, [entries]);
+  const exerciseNames = useMemo(() => exerciseInfo.map((o) => o.name), [exerciseInfo]);
+  const [pickQuery, setPickQuery] = useState("");
   const [selected, setSelected] = useState(null);
   const [page, setPage] = useState(0);
   const [metric, setMetric] = useState("actual"); // actual | estimated1rm
@@ -1412,18 +1530,24 @@ function ProgressChart({ entries }) {
   if (!selected) {
     return (
       <div>
-        <p style={{ fontSize: 13, fontWeight: 600, margin: "0 0 12px", color: "#F5F5F5" }}>推移を見る種目を選んでください</p>
+        <p style={{ fontSize: 13, fontWeight: 600, margin: "0 0 10px", color: "#F5F5F5" }}>推移を見る種目を選んでください</p>
+        <input
+          value={pickQuery} onChange={(e) => setPickQuery(e.target.value)} placeholder="種目を検索"
+          style={{ width: "100%", boxSizing: "border-box", padding: "9px 12px", borderRadius: 10, border: "1px solid #363636", background: "#0A0A0A", color: "#F5F5F5", fontSize: 13, marginBottom: 8 }}
+        />
         <div style={{ display: "flex", flexDirection: "column", gap: 6, }}>
-          {exerciseNames.map((name) => (
+          {exerciseInfo.filter((o) => !pickQuery.trim() || matchesExercise(o.name, pickQuery)).map((o) => (
             <button
-              key={name}
-              onClick={() => { setSelected(name); setPage(0); }}
+              key={o.name}
+              onClick={() => { setSelected(o.name); setPage(0); }}
               style={{
+                display: "flex", alignItems: "center", justifyContent: "space-between", gap: 8,
                 padding: "11px 12px", borderRadius: 10, border: "1px solid #363636", background: "#0A0A0A",
                 color: "#F5F5F5", fontSize: 13, fontWeight: 500, cursor: "pointer", textAlign: "left",
               }}
             >
-              {name}
+              <span style={{ minWidth: 0, overflow: "hidden", textOverflow: "ellipsis", whiteSpace: "nowrap" }}>{o.name}</span>
+              <span style={{ flexShrink: 0, fontSize: 10, color: "#7A7A7A" }}>{o.count}回 ・ {formatDateLabel(o.last)}</span>
             </button>
           ))}
         </div>
@@ -1473,6 +1597,11 @@ function ProgressChart({ entries }) {
   });
   const pathD = points.map((p, i) => `${i === 0 ? "M" : "L"}${p.x.toFixed(1)},${p.y.toFixed(1)}`).join(" ");
   const latest = sessions[sessions.length - 1];
+  const wAll = allSessions.filter((x) => !x.isBodyweight).map((x) => x.topWeight);
+  const bestW = wAll.length ? Math.max(...wAll) : 0;
+  const firstW = wAll.length ? wAll[0] : 0;
+  const lastW = wAll.length ? wAll[wAll.length - 1] : 0;
+  const diffW = Math.round((lastW - firstW) * 10) / 10;
 
   return (
     <div>
@@ -1538,7 +1667,11 @@ function ProgressChart({ entries }) {
               p.isBodyweight ? (
                 <circle key={i} cx={p.x} cy={p.y} r="3.5" fill="#161616" stroke={ACCENT} strokeWidth="2" />
               ) : (
-                <circle key={i} cx={p.x} cy={p.y} r="3" fill={ACCENT} />
+                <g key={i}>
+                  {p.w === bestW && <circle cx={p.x} cy={p.y} r="6.5" fill="none" stroke={ACCENT_LIGHT} strokeWidth="1.2" />}
+                  <circle cx={p.x} cy={p.y} r="3" fill={ACCENT} />
+                  <text x={p.x} y={Math.max(9, p.y - 9)} textAnchor="middle" fontSize="8.5" fill={p.w === bestW ? ACCENT_LIGHT : "#A8A8A8"} fontWeight={p.w === bestW ? 700 : 400}>{p.w}</text>
+                </g>
               )
             )}
           </svg>
@@ -1549,10 +1682,22 @@ function ProgressChart({ entries }) {
           {sessions.some((s) => s.isBodyweight) && (
             <p style={{ fontSize: 10, color: "#7A7A7A", marginTop: 6 }}>◎ 自重で行ったセッション</p>
           )}
-          {latest && (
-            <p style={{ fontSize: 12, color: "#A8A8A8", marginTop: 8 }}>
-              直近の記録: <span style={{ color: "#F5F5F5", fontWeight: 700 }}>{latest.isBodyweight ? "自重" : `${latest.topWeight}kg`}</span>
-            </p>
+          {wAll.length > 0 && (
+            <div style={{ display: "grid", gridTemplateColumns: "repeat(3, 1fr)", gap: 6, marginTop: 10 }}>
+              {[
+                ["自己ベスト", `${bestW}kg`, ACCENT_LIGHT],
+                ["最新", `${lastW}kg`, "#F5F5F5"],
+                [`初回比(${allSessions.length}回)`, wAll.length > 1 ? `${diffW > 0 ? "+" : ""}${diffW}kg` : "-", diffW > 0 ? "#6FBF7A" : diffW < 0 ? "#E8837D" : "#F5F5F5"],
+              ].map(([l, v, c]) => (
+                <div key={l} style={{ background: "#0A0A0A", border: "1px solid #363636", borderRadius: 10, padding: "8px 6px", textAlign: "center", minWidth: 0 }}>
+                  <p style={{ margin: 0, fontSize: 9, color: "#7A7A7A", whiteSpace: "nowrap" }}>{l}</p>
+                  <p style={{ margin: "2px 0 0", fontSize: 15, fontWeight: 700, color: c, fontFamily: "'Oswald', sans-serif" }}>{v}</p>
+                </div>
+              ))}
+            </div>
+          )}
+          {latest && latest.isBodyweight && (
+            <p style={{ fontSize: 12, color: "#A8A8A8", marginTop: 8 }}>直近の記録: <span style={{ color: "#F5F5F5", fontWeight: 700 }}>自重</span></p>
           )}
         </>
       )}
@@ -1560,7 +1705,7 @@ function ProgressChart({ entries }) {
   );
 }
 
-const RUN_DOT = "#4DA3FF";
+const RUN_DOT = PAL.run;
 
 function CalendarView({ entries, onDeleteEntry, onEditEntry, sessions, runLog = [], onCopyDay }) {
   const [monthOffset, setMonthOffset] = useState(0);
@@ -1630,7 +1775,7 @@ function CalendarView({ entries, onDeleteEntry, onEditEntry, sessions, runLog = 
               onClick={() => { setSelectedDate(key); setCopyOpen(false); }}
               style={{
                 aspectRatio: "1", borderRadius: 8, border: isSelected ? `1px solid ${ACCENT}` : "1px solid transparent",
-                background: isSelected ? "rgba(232,53,43,0.15)" : (has || hasRun) ? "#161616" : "transparent",
+                background: isSelected ? "rgba(var(--accent-rgb),0.15)" : (has || hasRun) ? "#161616" : "transparent",
                 color: isToday ? ACCENT : (i % 7 === 0 ? "#E8837D" : i % 7 === 6 ? "#7FA6D9" : "#F5F5F5"), fontSize: 14, fontWeight: isToday ? 700 : 500,
                 cursor: "pointer", display: "flex", flexDirection: "column", alignItems: "center", justifyContent: "center", gap: 2,
               }}
@@ -1654,6 +1799,20 @@ function CalendarView({ entries, onDeleteEntry, onEditEntry, sessions, runLog = 
           <span style={{ color: "#A8A8A8", marginLeft: 8, textTransform: "none" }}>休憩平均 {fmtRest(avgRest(loadRestLog()[selectedDate]))}</span>
         )}
       </p>
+      {selectedEntries.length > 0 && (() => {
+        const vol = selectedEntries.reduce((sum, e) => sum + computeEntryVolume(e), 0);
+        const setN = selectedEntries.reduce((sum, e) => sum + e.sets.length, 0);
+        return (
+          <div style={{ display: "flex", gap: 8, marginBottom: 10 }}>
+            {[[vol > 0 ? Math.round(vol).toLocaleString() : "—", "kg", "総重量"], [setN, "セット", "合計"], [selectedEntries.length, "種目", "実施"]].map(([v, u, l]) => (
+              <div key={l} style={{ flex: 1, minWidth: 0, background: "#161616", border: "1px solid #363636", borderRadius: 12, padding: "8px 10px" }}>
+                <p style={{ margin: 0, fontSize: 10, color: "#7A7A7A", whiteSpace: "nowrap" }}>{l}</p>
+                <p style={{ margin: "1px 0 0", fontSize: 17, fontWeight: 700, color: "#F5F5F5", fontFamily: "'Oswald', sans-serif" }}>{v}<span style={{ fontSize: 10, color: "#A8A8A8", fontWeight: 500, fontFamily: "inherit" }}> {u}</span></p>
+              </div>
+            ))}
+          </div>
+        );
+      })()}
       {selectedEntries.length > 0 && onCopyDay && (
         <div style={{ marginBottom: 10 }}>
           {!copyOpen ? (
@@ -1668,7 +1827,7 @@ function CalendarView({ entries, onDeleteEntry, onEditEntry, sessions, runLog = 
                 style={{ width: "100%", boxSizing: "border-box", padding: "9px 10px", borderRadius: 8, border: "1px solid #363636", background: "#0A0A0A", color: "#F5F5F5", fontSize: 16, colorScheme: "dark", marginBottom: 8 }} />
               <div style={{ display: "flex", gap: 6, marginBottom: 10 }}>
                 {[["今日", todayStr()], ["昨日", dateStrOffset(-1)]].map(([l, v]) => (
-                  <button key={l} onClick={() => setCopyTarget(v)} style={{ fontSize: 11, padding: "5px 12px", borderRadius: 999, cursor: "pointer", fontWeight: 600, border: copyTarget === v ? `1px solid ${ACCENT}` : "1px solid #363636", background: copyTarget === v ? "rgba(232,53,43,0.12)" : "transparent", color: copyTarget === v ? ACCENT : "#A8A8A8" }}>{l}</button>
+                  <button key={l} onClick={() => setCopyTarget(v)} style={{ fontSize: 11, padding: "5px 12px", borderRadius: 999, cursor: "pointer", fontWeight: 600, border: copyTarget === v ? `1px solid ${ACCENT}` : "1px solid #363636", background: copyTarget === v ? "rgba(var(--accent-rgb),0.12)" : "transparent", color: copyTarget === v ? ACCENT : "#A8A8A8" }}>{l}</button>
                 ))}
               </div>
               {copyTarget === selectedDate && <p style={{ margin: "0 0 8px", fontSize: 11, color: ACCENT }}>同じ日にはコピーできません</p>}
@@ -1872,7 +2031,7 @@ function BodyWeightTab({ log, onAdd, onDelete, goals = {}, onSetGoal }) {
             <div style={{ display: "flex", flexWrap: "wrap", gap: 6, marginBottom: 12 }}>
               {available.map((x) => (
                 <button key={x.key} onClick={() => { setMetric(x.key); setPage(0); }}
-                  style={{ fontSize: 11, padding: "5px 11px", borderRadius: 999, cursor: "pointer", fontWeight: 600, border: metric === x.key ? `1px solid ${ACCENT}` : "1px solid #363636", background: metric === x.key ? "rgba(232,53,43,0.14)" : "transparent", color: metric === x.key ? ACCENT : "#A8A8A8" }}>
+                  style={{ fontSize: 11, padding: "5px 11px", borderRadius: 999, cursor: "pointer", fontWeight: 600, border: metric === x.key ? `1px solid ${ACCENT}` : "1px solid #363636", background: metric === x.key ? "rgba(var(--accent-rgb),0.14)" : "transparent", color: metric === x.key ? ACCENT : "#A8A8A8" }}>
                   {x.label}
                 </button>
               ))}
@@ -2157,7 +2316,7 @@ function LoadPicker({ value, onChange }) {
             style={{
               fontSize: 12, padding: "6px 14px", borderRadius: 999, cursor: "pointer", fontWeight: 700,
               border: kind === c.key ? `1px solid ${ACCENT}` : "1px solid #363636",
-              background: kind === c.key ? "rgba(232,53,43,0.12)" : "transparent",
+              background: kind === c.key ? "rgba(var(--accent-rgb),0.12)" : "transparent",
               color: kind === c.key ? ACCENT : "#A8A8A8",
             }}
           >
@@ -2359,9 +2518,9 @@ function RunTab({ runLog, onAdd, onUpdate, onDelete }) {
               <button
                 key={o.k}
                 onClick={() => { setRunType(o.k); setMode("logging"); }}
-                style={{ flex: 1, minWidth: 0, padding: "20px 8px 16px", borderRadius: 20, border: "1px solid rgba(232,53,43,0.7)", background: "radial-gradient(120% 90% at 50% 38%, #2A2A2C 0%, #1B1B1D 55%, #141415 100%)", boxShadow: "inset 0 0 26px rgba(232,53,43,0.38), 0 0 16px rgba(232,53,43,0.22)", color: "#F5F5F5", cursor: "pointer", display: "flex", flexDirection: "column", alignItems: "center", gap: 4 }}
+                style={{ flex: 1, minWidth: 0, padding: "20px 8px 16px", borderRadius: 20, border: "1px solid rgba(var(--accent-rgb),0.7)", background: "radial-gradient(120% 90% at 50% 38%, #2A2A2C 0%, #1B1B1D 55%, #141415 100%)", boxShadow: "inset 0 0 26px rgba(var(--accent-rgb),0.38), 0 0 16px rgba(var(--accent-rgb),0.22)", color: "#F5F5F5", cursor: "pointer", display: "flex", flexDirection: "column", alignItems: "center", gap: 4 }}
               >
-                <span style={{ width: 64, height: 64, borderRadius: 999, background: "radial-gradient(circle, #2A1214 0%, #1A0E0F 100%)", border: "1px solid rgba(232,53,43,0.6)", boxShadow: "0 0 18px rgba(232,53,43,0.5), inset 0 0 12px rgba(232,53,43,0.25)", color: "#F0443B", display: "flex", alignItems: "center", justifyContent: "center", marginBottom: 10, filter: "drop-shadow(0 0 4px rgba(232,53,43,0.7))" }}><MenuIcon name={o.k} size={36} /></span>
+                <span style={{ width: 64, height: 64, borderRadius: 999, background: `radial-gradient(circle, ${PAL.deep1} 0%, ${PAL.deep2} 100%)`, border: "1px solid rgba(var(--accent-rgb),0.6)", boxShadow: "0 0 18px rgba(var(--accent-rgb),0.5), inset 0 0 12px rgba(var(--accent-rgb),0.25)", color: "#F0443B", display: "flex", alignItems: "center", justifyContent: "center", marginBottom: 10, filter: "drop-shadow(0 0 4px rgba(var(--accent-rgb),0.7))" }}><MenuIcon name={o.k} size={36} /></span>
                 <span style={{ fontSize: 15, fontWeight: 700, fontFamily: "'Oswald', sans-serif", letterSpacing: "0.02em" }}>{o.label}</span>
                 <span style={{ fontSize: 10, color: "#8E8E93", fontWeight: 500 }}>{o.sub}</span>
               </button>
@@ -2398,7 +2557,7 @@ function RunTab({ runLog, onAdd, onUpdate, onDelete }) {
                 style={{
                   fontSize: 11, padding: "4px 10px", borderRadius: 999,
                   border: range === opt.key ? `1px solid ${ACCENT}` : "1px solid #363636",
-                  background: range === opt.key ? "rgba(232,53,43,0.12)" : "transparent",
+                  background: range === opt.key ? "rgba(var(--accent-rgb),0.12)" : "transparent",
                   color: range === opt.key ? ACCENT : "#A8A8A8", fontWeight: 600, cursor: "pointer",
                 }}
               >
@@ -2474,7 +2633,7 @@ function RunTab({ runLog, onAdd, onUpdate, onDelete }) {
                 </span>
               )}
               {r.load && (
-                <span style={{ fontSize: 12, background: "rgba(232,53,43,0.08)", border: `1px solid ${ACCENT}55`, borderRadius: 8, padding: "4px 9px", color: "#D6D6D6" }}>
+                <span style={{ fontSize: 12, background: "rgba(var(--accent-rgb),0.08)", border: `1px solid ${ACCENT}55`, borderRadius: 8, padding: "4px 9px", color: "#D6D6D6" }}>
                   負荷 {r.load}
                 </span>
               )}
@@ -2508,7 +2667,7 @@ function FrequencyTab({ entries }) {
               style={{
                 fontSize: 11, padding: "4px 10px", borderRadius: 999,
                 border: range === opt.key ? `1px solid ${ACCENT}` : "1px solid #363636",
-                background: range === opt.key ? "rgba(232,53,43,0.12)" : "transparent",
+                background: range === opt.key ? "rgba(var(--accent-rgb),0.12)" : "transparent",
                 color: range === opt.key ? ACCENT : "#A8A8A8", fontWeight: 600, cursor: "pointer",
               }}
             >
@@ -2599,7 +2758,7 @@ function BodyMapTab({ entries }) {
               style={{
                 fontSize: 11, padding: "4px 10px", borderRadius: 999,
                 border: range === opt.key ? `1px solid ${ACCENT}` : "1px solid #363636",
-                background: range === opt.key ? "rgba(232,53,43,0.12)" : "transparent",
+                background: range === opt.key ? "rgba(var(--accent-rgb),0.12)" : "transparent",
                 color: range === opt.key ? ACCENT : "#A8A8A8", fontWeight: 600, cursor: "pointer",
               }}
             >
@@ -2807,7 +2966,7 @@ function PersonalRecords({ entries, full = false, collapsible = false }) {
       </button>
     );
   }
-  const chip = (active) => ({ fontSize: 11, padding: "4px 10px", borderRadius: 999, cursor: "pointer", fontWeight: 600, border: active ? `1px solid ${ACCENT}` : "1px solid #363636", background: active ? "rgba(232,53,43,0.14)" : "transparent", color: active ? ACCENT : "#A8A8A8" });
+  const chip = (active) => ({ fontSize: 11, padding: "4px 10px", borderRadius: 999, cursor: "pointer", fontWeight: 600, border: active ? `1px solid ${ACCENT}` : "1px solid #363636", background: active ? "rgba(var(--accent-rgb),0.14)" : "transparent", color: active ? ACCENT : "#A8A8A8" });
 
   return (
     <div style={{ background: "#161616", border: "1px solid #363636", borderRadius: 16, padding: "14px 16px", marginBottom: 16 }}>
@@ -2905,7 +3064,7 @@ function RoutineBuilder({ onSave, onCancel, customExercises }) {
           display: "flex", alignItems: "center", gap: 10, width: "100%", textAlign: "left",
           padding: "10px 12px", borderRadius: 10, marginBottom: 12, cursor: "pointer",
           border: isCircuit ? `1px solid ${ACCENT}` : "1px solid #363636",
-          background: isCircuit ? "rgba(232,53,43,0.1)" : "#0A0A0A",
+          background: isCircuit ? "rgba(var(--accent-rgb),0.1)" : "#0A0A0A",
         }}
       >
         <span style={{
@@ -2925,7 +3084,7 @@ function RoutineBuilder({ onSave, onCancel, customExercises }) {
       {selected.length > 0 && (
         <div style={{ display: "flex", flexWrap: "wrap", gap: 6, marginBottom: 12 }}>
           {selected.map((s, i) => (
-            <span key={s.name} style={{ fontSize: 11, background: "rgba(232,53,43,0.12)", border: `1px solid ${ACCENT}`, color: ACCENT, borderRadius: 999, padding: "4px 10px" }}>
+            <span key={s.name} style={{ fontSize: 11, background: "rgba(var(--accent-rgb),0.12)", border: `1px solid ${ACCENT}`, color: ACCENT, borderRadius: 999, padding: "4px 10px" }}>
               {i + 1}. {s.name}
             </span>
           ))}
@@ -2940,7 +3099,7 @@ function RoutineBuilder({ onSave, onCancel, customExercises }) {
             style={{
               flexShrink: 0, fontSize: 12, padding: "6px 14px", borderRadius: 999,
               border: activeCategory === c.key ? `1px solid ${ACCENT}` : "1px solid #363636",
-              background: activeCategory === c.key ? "rgba(232,53,43,0.12)" : "transparent",
+              background: activeCategory === c.key ? "rgba(var(--accent-rgb),0.12)" : "transparent",
               color: activeCategory === c.key ? ACCENT : "#A8A8A8",
               fontWeight: 700, cursor: "pointer", fontFamily: "'Oswald', sans-serif", textTransform: "uppercase",
             }}
@@ -2961,7 +3120,7 @@ function RoutineBuilder({ onSave, onCancel, customExercises }) {
                 display: "flex", alignItems: "center", justifyContent: "space-between",
                 padding: "11px 12px", borderRadius: 10,
                 border: isSelected ? `1px solid ${ACCENT}` : "1px solid #363636",
-                background: isSelected ? "rgba(232,53,43,0.1)" : "#0A0A0A",
+                background: isSelected ? "rgba(var(--accent-rgb),0.1)" : "#0A0A0A",
                 color: "#F5F5F5", fontSize: 13, fontWeight: 500, cursor: "pointer", textAlign: "left",
               }}
             >
@@ -3296,7 +3455,7 @@ function GoalsTab({ entries, goals, onSave, onDelete, customExercises }) {
                 style={{
                   flexShrink: 0, fontSize: 11, padding: "5px 12px", borderRadius: 999,
                   border: activeCategory === c.key ? `1px solid ${ACCENT}` : "1px solid #363636",
-                  background: activeCategory === c.key ? "rgba(232,53,43,0.12)" : "transparent",
+                  background: activeCategory === c.key ? "rgba(var(--accent-rgb),0.12)" : "transparent",
                   color: activeCategory === c.key ? ACCENT : "#A8A8A8", fontWeight: 700, cursor: "pointer",
                 }}
               >
@@ -3542,9 +3701,10 @@ function SessionCard({ active, savedMinutes, onStart, onEnd, onCancel }) {
 function BackupReminder({ hasData, lastBackupAt, onBackupNow }) {
   if (!hasData) return null;
   const days = lastBackupAt ? Math.floor((Date.now() - lastBackupAt) / 86400000) : null;
-  if (days !== null && days < 7) return null;
+  if (days !== null && days < 14) return null;
+  const urgent = days === null || days >= 30;
   return (
-    <div style={{ display: "flex", alignItems: "center", justifyContent: "space-between", gap: 10, background: "#161616", border: "1px solid #363636", borderRadius: 14, padding: "10px 12px 10px 14px", marginBottom: 12 }}>
+    <div style={{ display: "flex", alignItems: "center", justifyContent: "space-between", gap: 10, background: "#161616", border: urgent ? `1px solid ${ACCENT_DIM}` : "1px solid #363636", borderRadius: 14, padding: "10px 12px 10px 14px", marginBottom: 12 }}>
       <div style={{ minWidth: 0 }}>
         <p style={{ margin: 0, fontSize: 13, fontWeight: 700, color: "#F5F5F5" }}>
           バックアップ{days === null ? "が未実施です" : `が${days}日前です`}
@@ -3619,10 +3779,10 @@ function BottomNav({ tab, onChange }) {
               style={{
                 flex: 1, minWidth: 0, display: "flex", flexDirection: "column", alignItems: "center", gap: 3,
                 padding: "8px 0 7px", borderRadius: 12, cursor: "pointer",
-                background: active ? "linear-gradient(180deg, rgba(232,53,43,0.28) 0%, rgba(232,53,43,0.12) 100%)" : "#161616",
+                background: active ? "linear-gradient(180deg, rgba(var(--accent-rgb),0.28) 0%, rgba(var(--accent-rgb),0.12) 100%)" : "#161616",
                 border: active ? `1px solid ${ACCENT}` : "1px solid #2E2E2E",
-                boxShadow: active ? "0 0 12px rgba(232,53,43,0.35), inset 0 0 8px rgba(232,53,43,0.15)" : "none",
-                color: active ? "#FF5A50" : "#8A8A8A",
+                boxShadow: active ? "0 0 12px rgba(var(--accent-rgb),0.35), inset 0 0 8px rgba(var(--accent-rgb),0.15)" : "none",
+                color: active ? ACCENT_LIGHT : "#8A8A8A",
                 transition: "background 0.15s, border-color 0.15s, color 0.15s",
               }}
             >
@@ -3655,7 +3815,7 @@ function MenuTab({ onSelect }) {
             display: "flex", flexDirection: "column", alignItems: "flex-start", justifyContent: "flex-start",
           }}
         >
-          <span style={{ width: 44, height: 44, borderRadius: 12, background: "rgba(232,53,43,0.12)", color: ACCENT, display: "flex", alignItems: "center", justifyContent: "center", marginBottom: 10 }}><MenuIcon name={it.icon} /></span>
+          <span style={{ width: 44, height: 44, borderRadius: 12, background: "rgba(var(--accent-rgb),0.12)", color: ACCENT, display: "flex", alignItems: "center", justifyContent: "center", marginBottom: 10 }}><MenuIcon name={it.icon} /></span>
           <span style={{ display: "block", fontSize: 15, fontWeight: 700, fontFamily: "'Oswald', sans-serif" }}>{it.label}</span>
           <span style={{ display: "block", fontSize: 11, color: "#A8A8A8", marginTop: 3, lineHeight: 1.4 }}>{it.desc}</span>
         </button>
@@ -3877,7 +4037,7 @@ function AnalysisTab({ entries }) {
                 style={{
                   fontSize: 11, padding: "4px 10px", borderRadius: 999,
                   border: range === opt.key ? `1px solid ${ACCENT}` : "1px solid #363636",
-                  background: range === opt.key ? "rgba(232,53,43,0.12)" : "transparent",
+                  background: range === opt.key ? "rgba(var(--accent-rgb),0.12)" : "transparent",
                   color: range === opt.key ? ACCENT : "#A8A8A8", fontWeight: 600, cursor: "pointer",
                 }}
               >
@@ -4188,7 +4348,7 @@ function MonthlyReport({ entries, runLog, sessions, bodyWeightLog, nutrition, wa
             ))}
           </div>
 
-          <button onClick={handleShare} style={{ width: "100%", padding: "12px 0", borderRadius: 12, border: `1px solid ${ACCENT}`, background: "rgba(232,53,43,0.12)", color: ACCENT, fontSize: 13, fontWeight: 700, cursor: "pointer" }}>
+          <button onClick={handleShare} style={{ width: "100%", padding: "12px 0", borderRadius: 12, border: `1px solid ${ACCENT}`, background: "rgba(var(--accent-rgb),0.12)", color: ACCENT, fontSize: 13, fontWeight: 700, cursor: "pointer" }}>
             <span style={{ display: "inline-flex", alignItems: "center", justifyContent: "center", gap: 8 }}><ShareGlyph />月間レポートを画像で共有</span>
           </button>
         </>
@@ -4217,7 +4377,7 @@ function AnalyticsHub({ entries, runLog, sessions, bodyWeightLog, nutrition, wat
             style={{
               flexShrink: 0, fontSize: 11, padding: "6px 13px", borderRadius: 999,
               border: section === s.key ? `1px solid ${ACCENT}` : "1px solid #363636",
-              background: section === s.key ? "rgba(232,53,43,0.12)" : "transparent",
+              background: section === s.key ? "rgba(var(--accent-rgb),0.12)" : "transparent",
               color: section === s.key ? ACCENT : "#A8A8A8", fontWeight: 700, cursor: "pointer",
               fontFamily: "'Oswald', sans-serif", textTransform: "uppercase",
             }}
@@ -4267,7 +4427,7 @@ function BackupSection({ onExport, onShare, onExportCsv, lastBackupAt, onImportF
           </p>
           <button
             onClick={onShare}
-            style={{ width: "100%", padding: "10px 0", borderRadius: 8, border: `1px solid ${ACCENT}`, background: "rgba(232,53,43,0.12)", color: ACCENT, fontSize: 12, fontWeight: 700, cursor: "pointer", marginBottom: 8 }}
+            style={{ width: "100%", padding: "10px 0", borderRadius: 8, border: `1px solid ${ACCENT}`, background: "rgba(var(--accent-rgb),0.12)", color: ACCENT, fontSize: 12, fontWeight: 700, cursor: "pointer", marginBottom: 8 }}
           >
             共有シートで保存(ファイル/iCloud/LINE等)
           </button>
@@ -4546,7 +4706,7 @@ function NutritionTab({ log, goal, bodyWeightLog, onAddMeal, onDeleteMeal, onSet
         </div>
         <svg width="100%" viewBox={`0 0 ${W} ${H + 18}`} role="img" aria-label="直近7日のタンパク質摂取量">
           {goal ? (
-            <line x1="0" x2={W} y1={H - (goal / maxVal) * H} y2={H - (goal / maxVal) * H} stroke="#6B332F" strokeDasharray="4 4" />
+            <line x1="0" x2={W} y1={H - (goal / maxVal) * H} y2={H - (goal / maxVal) * H} stroke={ACCENT_DIM} strokeDasharray="4 4" />
           ) : null}
           {days.map((d, i) => {
             const h = (d.total / maxVal) * H;
@@ -4580,7 +4740,7 @@ function MachineSettingsTab({ defaults, onChange, customExercises }) {
   const registered = allNames.filter((n) => defaults[n] && (defaults[n].weight || defaults[n].memo)).sort((a, b) => a.localeCompare(b, "ja"));
   const regSet = new Set(registered);
   let others = allNames.filter((n) => !regSet.has(n)).sort((a, b) => a.localeCompare(b, "ja"));
-  if (q) others = others.filter((n) => n.toLowerCase().includes(q));
+  if (q) others = others.filter((n) => matchesExercise(n, q));
   const shownOthers = q || showAll ? others : [];
 
   function row(name) {
@@ -4732,11 +4892,105 @@ function TodaySummary({ entries, runLog, nutrition, nutritionGoal, water, waterG
   );
 }
 
+function GoalsMini({ entries, goals, onGo }) {
+  const bests = useMemo(() => computeBestsDetailed(entries), [entries]);
+  const rows = Object.keys(goals || {}).map((name) => {
+    const g = goals[name];
+    const bw = bests[name] ? bests[name].weight : 0;
+    const pct = g && g.weight > 0 ? Math.min(100, Math.round((bw / g.weight) * 100)) : 0;
+    return { name, g, bw, pct, done: g && bw >= g.weight };
+  }).filter((r) => r.g && r.g.weight > 0);
+  if (rows.length === 0) return null;
+  // unfinished goals first, closest to done on top; show up to 3
+  const shown = [...rows].sort((a, b) => (a.done === b.done ? b.pct - a.pct : a.done ? 1 : -1)).slice(0, 3);
+  const doneCount = rows.filter((r) => r.done).length;
+  return (
+    <button onClick={() => onGo("goals")} style={{ width: "100%", textAlign: "left", background: "#161616", border: "1px solid #363636", borderRadius: 14, padding: "10px 14px 6px", marginBottom: 8, cursor: "pointer", color: "#F5F5F5" }}>
+      <div style={{ display: "flex", justifyContent: "space-between", alignItems: "baseline", marginBottom: 6 }}>
+        <span style={{ fontSize: 12, fontWeight: 700, color: "#A8A8A8", fontFamily: "'Oswald', sans-serif", textTransform: "uppercase", letterSpacing: "0.04em" }}>目標</span>
+        <span style={{ fontSize: 10, color: "#7A7A7A" }}>{doneCount}/{rows.length}達成{rows.length > 3 ? " ・ 他は目標タブ" : ""}</span>
+      </div>
+      {shown.map((r) => (
+        <div key={r.name} style={{ marginBottom: 8 }}>
+          <div style={{ display: "flex", justifyContent: "space-between", gap: 8, fontSize: 12, marginBottom: 4 }}>
+            <span style={{ minWidth: 0, overflow: "hidden", textOverflow: "ellipsis", whiteSpace: "nowrap" }}>{r.name}</span>
+            <span style={{ flexShrink: 0, color: r.done ? "#3DBE7A" : "#D6D6D6", fontWeight: 600 }}>{r.bw || 0}<span style={{ color: "#7A7A7A" }}> / {r.g.weight}kg</span> {r.done ? "✓" : `${r.pct}%`}</span>
+          </div>
+          <div style={{ height: 5, background: "#0A0A0A", borderRadius: 3, overflow: "hidden", border: "1px solid #2A2A2A" }}>
+            <div style={{ width: `${r.pct}%`, height: "100%", background: r.done ? "#3DBE7A" : ACCENT }} />
+          </div>
+        </div>
+      ))}
+    </button>
+  );
+}
+
+const THEME_KEY = "workout-theme";
+function applyTheme(mode) {
+  const light = mode === "light" || (mode === "auto" && window.matchMedia && window.matchMedia("(prefers-color-scheme: light)").matches);
+  document.documentElement.classList.toggle("theme-light", !!light);
+}
+function SettingsSection() {
+  const [open, setOpen] = useState(false);
+  const [mode, setMode] = useState(() => { try { return localStorage.getItem(THEME_KEY) || "dark"; } catch (e) { return "dark"; } });
+  useEffect(() => {
+    applyTheme(mode);
+    if (mode !== "auto" || !window.matchMedia) return;
+    const mq = window.matchMedia("(prefers-color-scheme: light)");
+    const fn = () => applyTheme("auto");
+    mq.addEventListener && mq.addEventListener("change", fn);
+    return () => { mq.removeEventListener && mq.removeEventListener("change", fn); };
+  }, [mode]);
+  function chooseMode(m) {
+    setMode(m);
+    try { localStorage.setItem(THEME_KEY, m); } catch (e) {}
+  }
+  function chooseAccent(k) {
+    if (k === ACCENT_NAME) return;
+    try { localStorage.setItem(ACCENT_KEY, k); } catch (e) {}
+    window.location.reload();
+  }
+  const label = { margin: "0 0 8px", fontSize: 11, fontWeight: 700, color: "#A8A8A8" };
+  return (
+    <div style={{ marginTop: 12 }}>
+      <button
+        onClick={() => setOpen((v) => !v)}
+        style={{ width: "100%", display: "flex", alignItems: "center", justifyContent: "space-between", padding: "10px 12px", borderRadius: 10, border: "1px solid #363636", background: "#0A0A0A", color: "#A8A8A8", fontSize: 11, cursor: "pointer", fontWeight: 600 }}
+      >
+        <span>設定(テーマ・カラー)</span>
+        <span>{open ? "閉じる ▲" : "開く ▼"}</span>
+      </button>
+      {open && (
+        <div style={{ background: "#161616", border: "1px solid #363636", borderRadius: 10, padding: "12px 14px", marginTop: 6 }}>
+          <p style={label}>表示モード</p>
+          <div style={{ display: "flex", gap: 6, marginBottom: 16 }}>
+            {[["dark", "ダーク"], ["light", "ライト"], ["auto", "端末に合わせる"]].map(([k, l]) => (
+              <button key={k} onClick={() => chooseMode(k)} style={{ flex: k === "auto" ? 1.6 : 1, minWidth: 0, padding: "9px 4px", borderRadius: 10, fontSize: 12, fontWeight: 700, cursor: "pointer", whiteSpace: "nowrap", border: mode === k ? `1px solid ${ACCENT}` : "1px solid #363636", background: mode === k ? "rgba(var(--accent-rgb),0.12)" : "transparent", color: mode === k ? ACCENT : "#A8A8A8" }}>{l}</button>
+            ))}
+          </div>
+          <p style={label}>アクセントカラー</p>
+          <div style={{ display: "grid", gridTemplateColumns: "repeat(5, 1fr)", gap: 6 }}>
+            {Object.entries(ACCENT_PALETTES).map(([k, pal]) => (
+              <button key={k} onClick={() => chooseAccent(k)} aria-label={pal.label}
+                style={{ minWidth: 0, display: "flex", flexDirection: "column", alignItems: "center", gap: 5, padding: "9px 0 7px", borderRadius: 10, cursor: "pointer", border: ACCENT_NAME === k ? `1px solid ${pal.accent}` : "1px solid #363636", background: "#0A0A0A" }}>
+                <span style={{ width: 24, height: 24, borderRadius: "50%", background: pal.accent, boxShadow: ACCENT_NAME === k ? `0 0 0 2px #0A0A0A, 0 0 0 3.5px ${pal.accent}` : "none" }} />
+                <span style={{ fontSize: 9, color: ACCENT_NAME === k ? "#F5F5F5" : "#7A7A7A", fontWeight: 600, whiteSpace: "nowrap" }}>{pal.label}</span>
+              </button>
+            ))}
+          </div>
+          <p style={{ fontSize: 10, color: "#7A7A7A", margin: "10px 0 0", lineHeight: 1.6 }}>カラーを変えるとアプリが再読み込みされます(記録は消えません)。</p>
+        </div>
+      )}
+    </div>
+  );
+}
+
 function HomeTab({ entries, runLog, sessions, lastBackupAt, onBackupNow, onOpenMachines, machineCount, summaryProps }) {
   const hasData = entries.length > 0 || runLog.length > 0;
   return (
     <div>
       <TodaySummary {...summaryProps} entries={entries} runLog={runLog} />
+      <GoalsMini entries={entries} goals={summaryProps.goals} onGo={summaryProps.onGo} />
       {!hasData && (
         <p style={{ fontSize: 13, color: "#7A7A7A", textAlign: "center", padding: "24px 0" }}>
           記録がたまると、ここに連続日数・今週のサマリー・自己ベストが表示されます。
@@ -4778,6 +5032,7 @@ function WorkoutTracker() {
   const [editingEntry, setEditingEntry] = useState(null);
   const [loading, setLoading] = useState(true);
   const [mode, setMode] = useState("idle"); // idle | picking | logging | routine_building
+  const cameFromPickerRef = useRef(false);
   const [pendingExercise, setPendingExercise] = useState(null);
   const [routineQueue, setRoutineQueue] = useState(null);
   const [routineIndex, setRoutineIndex] = useState(0);
@@ -4829,7 +5084,7 @@ function WorkoutTracker() {
     setLoading(true);
     try {
       const raw = JSON.parse(localStorage.getItem(ENTRIES_KEY) || "[]");
-      setEntries(Array.isArray(raw) ? raw : []);
+      setEntries(cleanEntries(raw));
       const bw = JSON.parse(localStorage.getItem(BODYWEIGHT_LOG_KEY) || "[]");
       setBodyWeightLog(Array.isArray(bw) ? bw : []);
       const rl = JSON.parse(localStorage.getItem(RUN_LOG_KEY) || "[]");
@@ -4988,6 +5243,7 @@ function WorkoutTracker() {
   }
 
   function startRoutine(routine) {
+    cameFromPickerRef.current = false;
     setRoutineQueue(routine.exercises);
     setRoutineIndex(0);
     setRoutineName(routine.name);
@@ -5117,6 +5373,7 @@ function WorkoutTracker() {
   }
 
   function handleSelectExercise(name, category) {
+    cameFromPickerRef.current = false;
     setPendingExercise({ name, category });
     setMode("logging");
   }
@@ -5421,7 +5678,7 @@ function WorkoutTracker() {
         const ok = window.confirm("バックアップを読み込むと、現在のこの端末のデータは上書きされます。よろしいですか?");
         if (!ok) return;
         saveAutoBackup("復元前");
-        const nextEntries = Array.isArray(data.entries) ? data.entries : [];
+        const nextEntries = cleanEntries(data.entries);
         const nextBW = Array.isArray(data.bodyWeightLog) ? data.bodyWeightLog : [];
         const nextRunLog = Array.isArray(data.runLog) ? data.runLog : [];
         const nextRoutines = Array.isArray(data.routines) ? data.routines : [];
@@ -5539,7 +5796,7 @@ function WorkoutTracker() {
                 style={{
                   flexShrink: 0, fontSize: 12, padding: "7px 14px", borderRadius: 999,
                   border: isLogToday ? `1px solid ${ACCENT}` : "1px solid #363636",
-                  background: isLogToday ? "rgba(232,53,43,0.12)" : "transparent",
+                  background: isLogToday ? "rgba(var(--accent-rgb),0.12)" : "transparent",
                   color: isLogToday ? ACCENT : "#A8A8A8", fontWeight: 700, cursor: "pointer",
                   fontFamily: "'Oswald', sans-serif", textTransform: "uppercase",
                 }}
@@ -5551,7 +5808,7 @@ function WorkoutTracker() {
                 style={{
                   flexShrink: 0, fontSize: 12, padding: "7px 14px", borderRadius: 999,
                   border: isLogYesterday ? `1px solid ${ACCENT}` : "1px solid #363636",
-                  background: isLogYesterday ? "rgba(232,53,43,0.12)" : "transparent",
+                  background: isLogYesterday ? "rgba(var(--accent-rgb),0.12)" : "transparent",
                   color: isLogYesterday ? ACCENT : "#A8A8A8", fontWeight: 700, cursor: "pointer",
                   fontFamily: "'Oswald', sans-serif", textTransform: "uppercase",
                 }}
@@ -5565,7 +5822,7 @@ function WorkoutTracker() {
                 onChange={(e) => e.target.value && setLogDate(e.target.value)}
                 style={{
                   flex: 1, padding: "7px 10px", borderRadius: 999, border: !isLogToday && !isLogYesterday ? `1px solid ${ACCENT}` : "1px solid #363636",
-                  background: !isLogToday && !isLogYesterday ? "rgba(232,53,43,0.12)" : "#161616",
+                  background: !isLogToday && !isLogYesterday ? "rgba(var(--accent-rgb),0.12)" : "#161616",
                   color: !isLogToday && !isLogYesterday ? ACCENT : "#A8A8A8", fontSize: 12, fontWeight: 600, colorScheme: "dark",
                 }}
               />
@@ -5583,14 +5840,14 @@ function WorkoutTracker() {
           )}
 
           {!loading && !isLogToday && (
-            <p style={{ fontSize: 11, color: "#A8A8A8", background: "rgba(232,53,43,0.08)", border: `1px solid ${ACCENT}`, borderRadius: 10, padding: "8px 12px", margin: "-6px 0 14px" }}>
+            <p style={{ fontSize: 11, color: "#A8A8A8", background: "rgba(var(--accent-rgb),0.08)", border: `1px solid ${ACCENT}`, borderRadius: 10, padding: "8px 12px", margin: "-6px 0 14px" }}>
               📅 {logDateLabel}の記録として保存されます
             </p>
           )}
 
           {mode === "idle" && (
             <button
-              onClick={() => setMode("picking")}
+              onClick={() => { pickerMemory = { category: null, equip: "all", query: "" }; setMode("picking"); }}
               style={{
                 width: "100%", padding: "14px 0", borderRadius: 12, border: "none",
                 background: ACCENT, color: "#fff", fontSize: 14, fontWeight: 700,
@@ -5680,7 +5937,7 @@ function WorkoutTracker() {
           {mode === "picking" && (
             <ExercisePicker
               entries={entries}
-              onSelect={handleSelectExercise}
+              onSelect={(n, c) => { handleSelectExercise(n, c); cameFromPickerRef.current = true; }}
               onClose={() => setMode("idle")}
               customExercises={customExercises}
               onAddCustom={handleAddCustomExercise}
@@ -5704,10 +5961,11 @@ function WorkoutTracker() {
               routineInfo={routineQueue ? { name: `${routineName}${isCircuitActive ? ` ${roundCount}周目` : ""}`, index: routineIndex, total: routineQueue.length } : null}
               suppressTimer={isCircuitActive}
               onSkip={routineQueue ? skipRoutineExercise : null}
-              onCancel={() => { routineQueue ? cancelRoutine() : (setMode("idle"), setPendingExercise(null)); }}
+              onCancel={() => { if (routineQueue) cancelRoutine(); else { setPendingExercise(null); setMode(cameFromPickerRef.current ? "picking" : "idle"); } }}
               onSave={handleSaveSets}
               customBodyweightNames={customBodyweightNames}
               machineDefault={machineDefaults[pendingExercise.name]}
+              trackRest={logDate === todayStr()}
             />
           )}
 
@@ -5744,7 +6002,7 @@ function WorkoutTracker() {
           entries={entries} runLog={runLog} sessions={sessions} lastBackupAt={lastBackupAt} onBackupNow={handleShareBackup}
           onOpenMachines={() => { setTab("machines"); window.scrollTo(0, 0); }}
           machineCount={Object.keys(machineDefaults).length}
-          summaryProps={{ nutrition, nutritionGoal, water, waterGoal, bodyWeightLog, bodyGoals, onGo: (t) => { setTab(t); window.scrollTo(0, 0); } }}
+          summaryProps={{ goals, nutrition, nutritionGoal, water, waterGoal, bodyWeightLog, bodyGoals, onGo: (t) => { setTab(t); window.scrollTo(0, 0); } }}
         />
       )}
 
@@ -5784,7 +6042,9 @@ function WorkoutTracker() {
       )}
 
       {tab === "menu" && !loading && (<>
+        <BackupReminder hasData={entries.length > 0} lastBackupAt={lastBackupAt} onBackupNow={handleShareBackup} />
         <BackupSection onExport={handleExportData} onShare={handleShareBackup} onExportCsv={(k) => handleExportCsv(k)} lastBackupAt={lastBackupAt} onImportFile={handleImportFile} autoBackups={autoBackups} onRestoreAuto={handleRestoreAuto} />
+        <SettingsSection />
         <p style={{ fontSize: 11, color: "#6B6B6B", marginTop: 24, textAlign: "center" }}>データはこの端末(ブラウザ)にのみ保存されます。{storageProtected === true ? " (消去から保護済み)" : ""}</p>
       </>)}
 
